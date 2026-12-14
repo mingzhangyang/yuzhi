@@ -11,7 +11,8 @@ import { IslandEffectsPainter } from './render/paint/effects';
 import { granaryHitOutline, granaryOcclusionOutlines } from './render/paint/structures';
 import { islandProps, propOutline } from './render/props-layout';
 import { isDeterioratingStageCue } from './render/simulation';
-import { AGENDA, CUE, decayRoof, decayWall, GLOW, LAMP, PIER, PLASTER, SNOW, WHITE, withAlpha } from './render/palette';
+import { drawStreamEffects } from './render/stream';
+import { AGENDA, CUE, decayRoof, decayWall, GLOW, LAMP, PIER, PLASTER, SNOW, withAlpha } from './render/palette';
 import { HOUSE_SCALE, houseVariant, MARKER, personSize } from './render/style';
 import { collapsedSlot, decayLook, houseBoarded, houseLit, houseSmokes, wallMaterial } from './render/visual-state';
 import { hash, mix } from './render/utils';
@@ -121,36 +122,8 @@ export class IslandRenderer extends IslandEffectsPainter {
     c.drawImage(this.ground, 0, 0);
     c.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
 
-    // 小溪的流水
-    if (a.cover <= 0.6) {
-      c.strokeStyle = withAlpha(WHITE, 0.45);
-      c.lineWidth = Math.max(0.6, tw * 0.025);
-      c.lineCap = 'round';
-      c.beginPath();
-      for (const t of m.water) {
-        const [x, y] = this.iso(t.i, t.j);
-        for (let k = 0; k < 2; k++) {
-          const ph = (this.t * 0.35 + tileHash(t.i, t.j, 60 + k)) % 1;
-          const px = x + (ph - 0.5) * hw * 0.9 * (k ? 1 : -1) * 0.5;
-          const py = y + (ph - 0.5) * hh * 1.2;
-          c.moveTo(px - hw * 0.12, py + hh * 0.04);
-          c.lineTo(px + hw * 0.12, py - hh * 0.04);
-        }
-      }
-      c.stroke();
-    } else {
-      // 结冰的溪面上几道裂纹
-      c.strokeStyle = withAlpha(WHITE, 0.7);
-      c.lineWidth = Math.max(0.5, tw * 0.015);
-      c.beginPath();
-      for (const t of m.water) {
-        const [x, y] = this.iso(t.i, t.j);
-        c.moveTo(x - hw * 0.3, y);
-        c.lineTo(x, y - hh * 0.2);
-        c.lineTo(x + hw * 0.2, y + hh * 0.1);
-      }
-      c.stroke();
-    }
+    // 小溪的流水与冰纹只画在木桥外，保留桥旁的水面细节。
+    drawStreamEffects(c, m.water, (i, j) => this.iso(i, j), tw, this.t, a.cover, this.bridgeClips);
 
     // 码头栈桥与船
     const [di, dj] = m.pierDir;

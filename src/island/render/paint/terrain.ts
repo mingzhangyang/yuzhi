@@ -5,6 +5,7 @@ import { pineTiers, roundLobes } from '../style';
 import { clamp, hash, luma, mix, shade } from '../utils';
 import { decayLook, missingSlabs } from '../visual-state';
 import { trails } from '../trails';
+import { bridgeWaterClip } from '../stream';
 import { Ocean } from './ocean';
 import { IslandPaintBase } from './base';
 
@@ -231,8 +232,11 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
     }
   }
 
+  protected bridgeClips: Path2D[] = [];
+
   /** 土路用双层笔触勾边，溪上只画平贴水面的木板，不增加可点击物。 */
   private drawTrails(s: Scene) {
+    this.bridgeClips = [];
     const c = this.ctx;
     const { tw } = this.view;
     const routes = trails(this.map, s.villages.map(v => v.slot));
@@ -268,7 +272,9 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
       const di = (b.i - a.i) / 2;
       const dj = (b.j - a.j) / 2;
       const at = (u: number, w: number) => this.iso(a.i + di * u + dj * w, a.j + dj * u + di * w);
-      this.poly(BOARD.wood, ...at(0.35, -0.24), ...at(1.65, -0.24), ...at(1.65, 0.24), ...at(0.35, 0.24));
+      const deck = [...at(0.35, -0.24), ...at(1.65, -0.24), ...at(1.65, 0.24), ...at(0.35, 0.24)];
+      this.poly(BOARD.wood, ...deck);
+      this.bridgeClips.push(bridgeWaterClip(this.view.w, this.view.h, deck));
       for (let n = 0; n < 9; n++) {
         const u = 0.37 + n * 0.14;
         this.poly(mix(BOARD.wood, dirt, 0.5 + (n % 3) * 0.1), ...at(u, -0.23), ...at(u + 0.12, -0.23), ...at(u + 0.12, 0.23), ...at(u, 0.23));
