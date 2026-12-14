@@ -56,7 +56,33 @@ export const WHITE = '#ffffff';
 
 /** 积雪（雪色白）：受光面与背光面 */
 export const SNOW = '#f3f6f8';
-export const SNOW_SHADE = '#d6e0e8';
+/** 海平面、远海、近岸和碎浪，从远到近。海与陆地独立受光。 */
+export const OCEAN = {
+  day: ['#a2ced6', '#427fa2', '#4aadb9', '#84daca', '#e2fff5'],
+  dusk: ['#efb59a', '#515e96', '#538ca9', '#83c0c1', '#ffeacf'],
+  night: ['#394e78', '#112d51', '#195073', '#347c8d', '#93c8e6'],
+  mist: '#fff6dc',
+  reflection: '#ffcc80',
+  reef: '#22485a',
+} as const;
+
+export const LIGHT = {
+  shade: '#263859',
+  evening: '#514064',
+  twilight: '#ed854a',
+  midnight: '#071b40',
+  overcast: '#5a7288',
+} as const;
+
+export function oceanColors(warm: number, night: number, dark: boolean, overcast: boolean) {
+  return OCEAN.day.map((day, i) => {
+    const sun = mix(day, OCEAN.dusk[i], warm * (overcast ? 0.45 : 1));
+    const blue = mix(sun, OCEAN.night[i], night);
+    return mix(blue, OCEAN.reef, (dark ? 0.32 * (1 - night) : 0) + (overcast ? 0.16 : 0));
+  });
+}
+
+export const SNOW_SHADE = '#abc4df';
 /** 沙滩（秋麦黄族，偏浅） */
 export const BEACH = '#e9d9ae';
 
@@ -68,10 +94,10 @@ type SeasonStops = readonly (readonly [string, string?])[];
 
 /** 地面（春草绿 / 夏日绿 / 秋麦黄族）：各季草地、田地的起止色（seasonGrass / seasonField） */
 export const GROUND = {
-  grass: [['#b6d27c', '#9cc464'], ['#8fb855', '#86ad4f'], ['#b3b65f', '#c7a85a'], ['#b2ad88']] as SeasonStops,
+  grass: [['#b6d27c', '#9cc464'], ['#9cba65', '#93ad59'], ['#b3b65f', '#c7a85a'], ['#b2ad88']] as SeasonStops,
   field: [['#b9cf7a', '#9fc35e'], ['#c2c45a', '#dcbc4c'], ['#e3ad45', '#c7a26c'], ['#b5a382']] as SeasonStops,
   /** 小溪：平时、冬季、结冰 */
-  water: '#7db3c7',
+  water: '#51a9b7',
   waterWinter: '#9cc4d2',
   waterFrozen: '#cfe2ea',
   /** 小溪露在崖边的左右两面 */
@@ -89,15 +115,15 @@ export const GROUND = {
 
 /** 岩石（岩石灰族）：崖壁、礁石、山体 */
 export const ROCK = {
-  cliff: '#a39b8b',
+  cliff: '#ab9887',
   /** 礁石受光面、积雪时的受光面、背光面、顶上的高光 */
   stone: '#8f887b',
   stoneSnowy: '#9b968c',
-  stoneShade: '#6f695f',
+  stoneShade: '#64616a',
   stoneTop: '#a9a294',
   /** 山的岩块：受光面、背光面、岩层缝 */
   massLit: '#aaa496',
-  massShade: '#7c776c',
+  massShade: '#716d70',
   seam: '#3c3a32',
   /** 背光一侧的挂雪 */
   snowShade: '#dcdcd2',
@@ -109,8 +135,8 @@ export const ROCK = {
 /** 树木（夏日绿族）：松、阔叶、樱花、秋叶、果子 */
 export const TREE = {
   trunk: '#6e5034',
-  pine: ['#55874a', '#45743f', '#45743f', '#4f6f4f'],
-  round: ['#86b54e', '#5c8f3c'],
+  pine: ['#467557', '#336850', '#336850', '#3c6263'],
+  round: ['#86b54e', '#578948'],
   cherryBloom: '#f2b8c8',
   cherryLeaf: '#a8cf78',
   petal: '#fff1f5',
@@ -531,7 +557,7 @@ export const CULTIVATION = {
   field: {
     /** 田埂、翻好的土、垄背、垄沟 */
     bund: '#7d6142',
-    bundSnow: '#d6e0e8',
+    bundSnow: '#abc4df',
     soil: '#9d7244',
     soilSnow: '#eceff1',
     ridge: '#b2865a',
@@ -681,10 +707,10 @@ export const CUE = {
   fogVeil: '#e6eaeb',
 } as const;
 
-/** 画布标签（E2 期再调）：投影墨色（rgb 20,30,20）、夜里压暗混进的蓝灰 */
+/** 画布标签：投影墨色与夜间底色 */
 export const LABEL = {
   shadow: '#141e14',
-  night: '#4a5068',
+  night: '#253856',
 } as const;
 
 /* ================================================================
@@ -728,7 +754,7 @@ export function seasonField(season: number, p: number): string {
  */
 export function snowBlend(col: string, cover: number, n: number): string {
   if (cover <= 0) return col;
-  return mix(col, SNOW, clamp(cover * (0.86 + 0.18 * n), 0, 0.92));
+  return mix(col, mix(SNOW_SHADE, SNOW, 0.2 + n * 0.8), clamp(cover * (0.86 + 0.18 * n), 0, 0.92));
 }
 
 /** 衰败阶段 0–3 时屋顶混进的灰（正常 / 安静 / 蒙灰 / 搬离），见 visual-state.ts 的 DECAY_LOOK */

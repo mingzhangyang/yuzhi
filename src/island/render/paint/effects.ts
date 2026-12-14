@@ -1,7 +1,8 @@
+import { tileHash } from '../../map';
 import { moonPhase } from '../../ambience';
 import type { Scene, Walker } from '../model';
-import { FESTIVE, FIGURE, GLOW, LABEL, SKY, SNOW, WHITE, withAlpha } from '../palette';
-import { clamp, hash, luma, mix, rgb, shade } from '../utils';
+import { FESTIVE, FIGURE, GLOW, LABEL, LIGHT, SKY, SNOW, WHITE, withAlpha } from '../palette';
+import { clamp, hash, luma, mix, shade } from '../utils';
 import { IslandLandmarkPainter } from './landmarks';
 
 /** People, selection overlays, sky/weather effects, lighting, and labels. */
@@ -273,8 +274,8 @@ export abstract class IslandEffectsPainter extends IslandLandmarkPainter {
     c.save();
     c.globalCompositeOperation = 'lighter';
     for (let k = 0; k < 60; k++) {
-      const x = hash('sx' + k) * v.w;
-      const y = hash('sy' + k) * v.h;
+      const x = tileHash(k, 0, 33) * v.w;
+      const y = tileHash(k, 1, 33) * v.h;
       if (!this.onSea(x, y)) continue;
       const tw2 = 0.5 + 0.5 * Math.sin(this.t * (1 + hash('st' + k) * 2) + k);
       c.fillStyle = withAlpha(SKY.starGlint, (0.25 + 0.5 * tw2) * (n - 0.5) * 2);
@@ -292,7 +293,7 @@ export abstract class IslandEffectsPainter extends IslandLandmarkPainter {
     const forest = this.map.all.filter((t) => t.type === 'forest');
     if (!forest.length) return;
     for (let k = 0; k < 18; k++) {
-      const t = forest[Math.floor(hash('ff' + k) * forest.length)];
+      const t = forest[Math.floor(tileHash(k, 0, 34) * forest.length)];
       const i = t.i + Math.sin(this.t * 0.4 + k * 1.7) * 0.6;
       const j = t.j + Math.cos(this.t * 0.33 + k * 2.3) * 0.6;
       const [x, y] = this.iso(i, j);
@@ -356,28 +357,36 @@ export abstract class IslandEffectsPainter extends IslandLandmarkPainter {
     c.restore();
   }
 
-  /** 环境光：一天里的颜色乘到画面上；阴雨天整体发灰 */
+  /** 环境光只覆盖已经画出的陆地与景物。 */
 
   protected drawAmbient() {
     const v = this.view;
     const c = this.ctx;
     const w = this.amb.weather;
-    const wt = w === 'rain' ? [200, 206, 216] : w === 'snow' ? [222, 226, 234] : w === 'cloudy' ? [232, 234, 238] : [255, 255, 255];
-    const t = this.day.tint.map((q, k) => (q * wt[k]) / 255);
-    if (t.every((q) => q > 252)) return;
+    const { night, warm, tint } = this.day;
+    const clouds = w === 'rain' ? 0.22 : w === 'clear' ? 0 : 0.1;
+    const dim = luma(this.theme.label) < 150 ? 0.09 : 0;
+    if (!clouds && !dim && !night && !warm) return;
     c.save();
-    c.globalCompositeOperation = 'multiply';
-    c.fillStyle = rgb(t);
-    c.fillRect(0, 0, v.w, v.h);
-    c.restore();
-    // 日出日落时，画面一角有一层暖光
-    if (this.day.warm > 0.05) {
-      const g = c.createLinearGradient(v.w, 0, 0, v.h);
-      g.addColorStop(0, withAlpha(SKY.duskGlow, 0.22 * this.day.warm));
-      g.addColorStop(1, withAlpha(SKY.duskGlow, 0));
+    c.globalCompositeOperation = 'source-atop';
+    if (dim + clouds) {
+      c.fillStyle = withAlpha(LIGHT.overcast, dim + clouds);
+      c.fillRect(0, 0, v.w, v.h);
+    }
+    if (warm) {
+      const g = c.createLinearGradient(0, 0, v.w, v.h);
+      const strength = warm * (1 - 2 * clouds);
+      g.addColorStop(0, withAlpha(LIGHT.twilight, 0.38 * strength));
+      g.addColorStop(0.52, withAlpha(LIGHT.twilight, 0.15 * strength));
+      g.addColorStop(1, withAlpha(LIGHT.evening, 0.4 * strength));
       c.fillStyle = g;
       c.fillRect(0, 0, v.w, v.h);
     }
+    if (night) {
+      c.fillStyle = withAlpha(LIGHT.midnight, night * (1 - tint[0] / 255) * 0.94);
+      c.fillRect(0, 0, v.w, v.h);
+    }
+    c.restore();
   }
 
   protected drawLights() {
@@ -397,22 +406,23 @@ export abstract class IslandEffectsPainter extends IslandLandmarkPainter {
     c.restore();
   }
 
-  protected label(x: number, y: number, txt: string, dot: string | null, hl: boolean, muted = false, compact = false) {
+  protected label(x: number, y: number, txt: string, dot: string | null, hl: boolean, muted = false, compact = false, level?: number) {
     const c = this.ctx;
-    const { font, bw, bh, pad } = this.labelBox(txt, !!dot, compact);
+    const { font, bw, bh, pad } = this.labelBox(txt, !!dot, compact, level);
     c.font = font;
     c.textBaseline = 'middle';
     // 夜里浅色标签压暗、变淡，让窗灯、路灯和灯塔成为画面里最亮的东西；
     // 深色主题的标签本来就暗，不再处理。选中的标签保持清晰。
-    const night = hl || !(luma(this.theme.label) >= 150) ? 0 : this.day.night;
+    const night = !hl && luma(this.theme.label) >= 150 && this.day.night > 0.55;
     // 紧凑标签再淡一些，退到村子后面
-    c.globalAlpha = (muted ? 0.82 : 1) * (compact ? 0.86 : 1) * (1 - 0.18 * night);
+    c.globalAlpha = (muted ? 0.82 : 1) * (compact ? 0.92 : 1);
     c.fillStyle = compact ? withAlpha(LABEL.shadow, 0.07) : withAlpha(LABEL.shadow, 0.12);
     this.rrect(x - bw / 2, y - bh / 2 + 1.5, bw, bh, bh / 2);
     c.fill();
-    const fill = night > 0.01 ? mix(this.theme.label, LABEL.night, 0.6 * night) : this.theme.label;
-    c.fillStyle = fill;
-    c.strokeStyle = hl ? this.theme.accent : this.theme.line;
+    const fill = night ? LABEL.night : this.theme.label;
+    const ink = night ? this.theme.label : this.theme.ink;
+    c.fillStyle = hl ? fill : withAlpha(fill, 0.92);
+    c.strokeStyle = hl ? this.theme.accent : night ? withAlpha(ink, 0.36) : this.theme.line;
     c.lineWidth = hl ? 2.2 : 1;
     this.rrect(x - bw / 2, y - bh / 2, bw, bh, bh / 2);
     c.fill();
@@ -423,9 +433,16 @@ export abstract class IslandEffectsPainter extends IslandLandmarkPainter {
       c.arc(x - bw / 2 + (compact ? 7 : 9), y, compact ? 2.4 : 3, 0, Math.PI * 2);
       c.fill();
     }
-    c.fillStyle = compact ? mix(this.theme.ink, fill, 0.22) : this.theme.ink;
+    c.fillStyle = compact ? mix(ink, fill, 0.1) : ink;
     c.textAlign = 'left';
     c.fillText(txt, x - bw / 2 + pad, y + 0.5);
+    if (level !== undefined) {
+      const step = compact ? 4.6 : 5.7;
+      const end = x + bw / 2 - (compact ? 6 : 9);
+      for (let k = 0; k < 4; k++) {
+        this.dot(end - (3 - k) * step, y, step * 0.36, k < level ? (night ? ink : this.theme.accent) : mix(fill, ink, 0.28));
+      }
+    }
     c.globalAlpha = 1;
   }
 
