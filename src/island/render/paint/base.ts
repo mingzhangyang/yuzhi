@@ -1,6 +1,6 @@
 import { IslandPropArt } from '../../props';
 import type { Glow } from '../model';
-import { SHADOW_INK, withAlpha } from '../palette';
+import { LIGHT, SHADOW_INK, withAlpha } from '../palette';
 import { IslandSimulation } from '../simulation';
 
 /**
@@ -48,7 +48,11 @@ export abstract class IslandPaintBase extends IslandSimulation {
 
   protected shadow(x: number, y: number, rx: number, ry: number, a = 0.15) {
     const c = this.ctx;
-    c.fillStyle = withAlpha(SHADOW_INK, a);
+    const { warm, night } = c.canvas === this.ground ? { warm: 0, night: 0 } : this.day;
+    const cool = night > 0.3 || this.amb.cover > 0.3;
+    c.fillStyle = withAlpha(cool ? LIGHT.shade : warm ? LIGHT.evening : SHADOW_INK, a);
+    x += rx * warm * 0.48;
+    rx *= 1 + warm * 0.48;
     c.beginPath();
     c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
     c.fill();

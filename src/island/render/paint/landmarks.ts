@@ -537,6 +537,15 @@ export abstract class IslandLandmarkPainter extends IslandStructurePainter {
     c.lineTo(x + pw, y + pd / 2);
     c.stroke();
     this.poly(this.amb.cover > 0.3 ? SNOW : PLINTH.top, x, y - ph, x + pw, y, x, y + ph, x - pw, y);
+    // 台阶嵌在石台左侧，保持在地标原有的点击和遮挡轮廓中。
+    for (let step = 0; step < 3; step++) {
+      const py = y + ph * 0.32 + pd * step / 3;
+      const px = x - pw * 0.68;
+      this.poly(PLINTH.sideShade, px, py, px + pw * 0.46, py + ph * 0.46,
+        px + pw * 0.46, py + ph * 0.46 + pd * 0.28, px, py + pd * 0.28);
+      this.poly(PLINTH.top, px, py, px + pw * 0.46, py + ph * 0.46,
+        px + pw * 0.46, py + ph * 0.46 + pd * 0.13, px, py + pd * 0.13);
+    }
     c.save();
     c.translate(x, y);
     c.scale(1, k);

@@ -115,7 +115,7 @@ export class IslandRenderer extends IslandEffectsPainter {
     const m = this.map;
     this.lights = [];
 
-    this.drawSea();
+    if (a.fest.has('duanwu') && this.day.night < 0.6) this.drawDragonBoat(true);
     this.drawGround(s);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.drawImage(this.ground, 0, 0);
@@ -335,7 +335,8 @@ export class IslandRenderer extends IslandEffectsPainter {
     // 贴图还没加载好（或加载失败）时既不画也不登记轮廓，免得一块看不见的道具挡住后面的小人；
     // ready() 第一次被问到时开始加载。
     for (const p of islandProps(m, s.villages, a.cover)) {
-      if (!this.propArt.ready(p.id)) continue;
+      // 过小的贴图会变成噪点，隐藏时也不注册遮挡。
+      if (tw * p.w < 12 || !this.propArt.ready(p.id)) continue;
       const [x, y] = this.iso(p.i, p.j);
       put(p.i + p.j, () => this.drawProp(p, x, y, tw), propOutline(p.id, x, y, tw * p.w));
     }
@@ -380,6 +381,11 @@ export class IslandRenderer extends IslandEffectsPainter {
     this.drawCloudShadows();
     this.drawBirds();
     this.drawAmbient();
+    // 在透明的陆景背后铺海，海面和浪花保留自己的冷色。发光层最后画。
+    c.save();
+    c.globalCompositeOperation = 'destination-over';
+    this.drawSea();
+    c.restore();
     this.drawStars();
     this.drawMoon(s);
     this.drawFireflies();
@@ -450,14 +456,14 @@ export class IslandRenderer extends IslandEffectsPainter {
     const labels: (LabelRequest & { hit: NonNullable<Hit>; draw: (dy: number) => void })[] = [];
     const want = (
       id: string, hit: NonNullable<Hit>, x: number, y: number, text: string, dot: string | null,
-      hl: boolean, muted: boolean, small: boolean, priority: number, optional = false,
+      hl: boolean, muted: boolean, small: boolean, priority: number, optional = false, level?: number,
     ) => {
-      const { bw, bh } = this.labelBox(text, !!dot, small);
+      const { bw, bh } = this.labelBox(text, !!dot, small, level);
       labels.push({
         id, hit, x, y, w: bw, h: bh,
         priority: hl ? 100 : priority,
         optional: optional && !hl,
-        draw: (dy) => this.label(x, y + dy, text, dot, hl, muted, small),
+        draw: (dy) => this.label(x, y + dy, text, dot, hl, muted, small, level),
       });
     };
     for (const vv of s.villages) {
@@ -470,7 +476,7 @@ export class IslandRenderer extends IslandEffectsPainter {
     for (const area of s.cultivation) {
       const site = m.cultivation[area.kind];
       const [x, y] = this.iso(site.i, site.j);
-      want(`cultivation:${area.kind}`, { kind: 'cultivation', area: area.kind }, x, y - tw * 0.62, `${area.name} · ${area.level}/4`, null, false, false, compact, 20, true);
+      want(`cultivation:${area.kind}`, { kind: 'cultivation', area: area.kind }, x, y - tw * 0.62, area.name, null, false, false, compact, 20, true, area.level);
     }
     {
       const [x, y] = this.iso(m.dock.i + 0.2, m.dock.j + m.pierLen + 0.6);

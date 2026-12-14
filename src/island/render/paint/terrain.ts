@@ -1,9 +1,11 @@
 import type { Scene, VillageView } from '../model';
 import { tileHash, type Tile } from '../../map';
-import { BEACH, CROP, DECAY_GROUND, FESTIVE, GLOW, GROUND, MEADOW, ROCK, seasonField, seasonGrass, snowBlend, SNOW, TREE, WHITE, withAlpha } from '../palette';
+import { BOARD, SNOW_SHADE, BEACH, CROP, DECAY_GROUND, FESTIVE, GLOW, GROUND, MEADOW, ROCK, seasonField, seasonGrass, snowBlend, SNOW, TREE, WHITE, withAlpha } from '../palette';
 import { pineTiers, roundLobes } from '../style';
-import { clamp, hash, mix, shade } from '../utils';
+import { clamp, hash, luma, mix, shade } from '../utils';
 import { decayLook, missingSlabs } from '../visual-state';
+import { trails } from '../trails';
+import { Ocean } from './ocean';
 import { IslandPaintBase } from './base';
 
 /** 双线性插值的格点噪声，返回 0–1；scale 越大起伏越缓。 */
@@ -61,11 +63,33 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
       default:
         col = GROUND.sand;
     }
+    if (col === grass || t.type === 'forest') {
+      const warmth = smoothNoise(t.i, t.j, 3.4, 37) - 0.5;
+      col = mix(col, warmth > 0 ? BOARD.wheat : BOARD.summerGreen, Math.abs(warmth) * 0.88);
+    }
     // 低频的明暗起伏代替逐格随机：相邻地块颜色连成一片，不再像棋盘。
     col = shade(col, (smoothNoise(t.i, t.j, 4.5) - 0.5) * (t.type === 'water' ? 0.05 : 0.12));
     if (a.cover > 0 && t.type !== 'water') col = snowBlend(col, a.cover, smoothNoise(t.i, t.j, 3.5, 41));
     if (a.weather === 'rain') col = shade(col, -0.06);
     return col;
+  }
+
+  private grain?: HTMLCanvasElement;
+
+  private paperGrain() {
+    if (this.grain) return this.grain;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 192;
+    const c = canvas.getContext('2d')!;
+    const pixels = c.createImageData(192, 192);
+    for (let k = 0; k < pixels.data.length; k += 4) {
+      const value = 255 * tileHash(k / 4, 0, 87);
+      pixels.data[k] = pixels.data[k + 1] = pixels.data[k + 2] = value;
+      pixels.data[k + 3] = 255;
+    }
+    c.putImageData(pixels, 0, 0);
+    this.grain = canvas;
+    return canvas;
   }
 
   protected drawGround(s: Scene) {
@@ -113,14 +137,22 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
       }
       // 地块顶面：北角略亮、南角略暗
       const grd = gc.createLinearGradient(x, y - hh, x, y + hh);
-      grd.addColorStop(0, shade(col, 0.015));
-      grd.addColorStop(1, shade(col, -0.015));
+      grd.addColorStop(0, shade(col, a.cover > 0.5 ? 0 : 0.015));
+      grd.addColorStop(1, shade(col, a.cover > 0.5 ? 0 : -0.015));
       this.poly(col, x, y - hh - 0.4, x + hw + 0.5, y, x, y + hh + 0.4, x - hw - 0.5, y);
       gc.fillStyle = grd;
       gc.fill();
       this.tileDetail(t, t.type === 'plaza' && t.village >= 0 && !occupied.has(t.village) ? 'grass' : t.type, x, y, col, lw);
       if (t.type === 'plaza' && t.village >= 0 && occupied.has(t.village)) this.plazaDecay(t, x, y, stageOf.get(t.village) ?? 0, occupied);
       if (beach || (t.type === 'grass' && this.sandNeighbour(t))) this.drawBeach(t, x, y, beach);
+    }
+    const plots = new Set(Object.values(m.cultivation));
+    for (const t of m.all) {
+      const [x, y] = this.iso(t.i, t.j);
+      if (t.type === 'water' && a.cover <= 0.6) this.brook(t, x, y, tw);
+      if (t.type !== 'grass' && t.type !== 'forest') continue;
+      if (plots.has(t) || t === m.granary || t.landmark >= 0 || occupied.has(t.village)) continue;
+      if (t.v < (t.edge ? 0.48 : 0.19) || t.trees.length) this.hedges(t, x, y, tw);
     }
     // 岛前面的礁石压在崖脚的水线上
     this.drawShoreRocks(false);
@@ -133,8 +165,8 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
       const [cx, cy] = this.iso(site.center.i, site.center.j);
       // 冷清的村子没人走，小路慢慢被草吃掉
       const worn = mix(path, this.palette().grass, decayLook(vv.stage).pathGrass);
-      gc.strokeStyle = a.cover > 0.3 ? mix(worn, SNOW, 0.45) : worn;
-      gc.lineWidth = tw * 0.09;
+      gc.strokeStyle = a.cover > 0.3 ? mix(worn, SNOW, vv.stage < 2 ? 0.13 : 0.83) : worn;
+      gc.lineWidth = tw * (a.cover > 0.3 && vv.stage < 2 ? 0.14 : 0.09);
       gc.beginPath();
       for (const sl of site.slots.slice(0, vv.houses)) {
         const [x, y] = this.iso(sl.i, sl.j);
@@ -143,8 +175,105 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
       }
       gc.stroke();
     }
+    this.drawTrails(s);
     this.villageFade(s);
+    // 纸纹只落在地面上，不填满透明的海域。
+    gc.globalCompositeOperation = 'source-atop';
+    gc.globalAlpha = luma(this.theme.label) < 150 ? 0.025 : 0.05;
+    gc.fillStyle = gc.createPattern(this.paperGrain(), 'repeat')!;
+    gc.fillRect(0, 0, v.w, v.h);
     this.ctx = main;
+  }
+
+  /** 贴地灌木和草坡的明暗都进地面缓存。空村地块以后建房时自动让出院子。 */
+  private hedges(t: Tile, x: number, y: number, tw: number) {
+    const c = this.ctx;
+    const { cover, season } = this.amb;
+    const leaf = season === 2 ? TREE.autumn[Math.floor(t.v * 4)] : TREE.pine[season];
+    const n = 4 + Math.floor(4 * tileHash(t.i, t.j, 211));
+    for (let k = 0; k < n; k++) {
+      const r = tw * (0.038 + 0.065 * tileHash(t.i, t.j, 212 + k));
+      const u = k / (n - 1) - 0.5;
+      const px = x + u * tw * 0.34;
+      const py = y + (tileHash(t.i, t.j, 210) < 0.5 ? -1 : 1) * u * tw * 0.12 + (tileHash(t.i, t.j, 222 + k) - 0.5) * tw * 0.08;
+      c.fillStyle = withAlpha(BOARD.summerGreen, 0.42);
+      c.beginPath();
+      c.ellipse(px + 0.55 * r, py, 1.6 * r, 0.55 * r, 0, 0, Math.PI * 2);
+      c.fill();
+      this.dot(px, py - r * 0.6, r, shade(leaf, -0.12));
+      this.dot(px - r * 0.11, py - r * 0.83, r * 0.82, mix(leaf, BOARD.springGrass, k % 2 ? 0.5 : 0.28));
+      const highlight = cover > 0.3 ? SNOW : mix(leaf, BOARD.wheat, 0.54);
+      this.dot(px - r * 0.47, py - r * 1.12, r * 0.32, highlight);
+      this.dot(px - r * 0.06, py - r * 1.38, r * 0.23, highlight);
+    }
+  }
+
+  /** 溪岸的投影、浅滩和细碎的反光。 */
+  private brook(t: Tile, x: number, y: number, tw: number) {
+    const c = this.ctx;
+    const hw = tw / 2;
+    const hh = tw / 4;
+    for (const [di, dj] of [[-1, 0], [0, -1], [1, 0], [0, 1]]) {
+      const bank = this.map.at(t.i + di, t.j + dj);
+      if (!bank || bank.type === 'water') continue;
+      const sx = x + (di - dj) * hw;
+      const tx = x;
+      const ty = y + (di + dj) * hh;
+      const shadow = di + dj < 0;
+      const dy = tw * (shadow ? 0.065 : -0.029);
+      this.poly(withAlpha(shadow ? BOARD.seaDeep : WHITE, 0.32), sx, y, tx, ty, tx, ty + dy, sx - (sx - x) * 0.13, y + dy);
+      c.strokeStyle = withAlpha(WHITE, 0.48);
+      c.lineWidth = tw * 0.009;
+      c.beginPath();
+      c.moveTo(sx * 0.72 + tx * 0.28, y * 0.72 + ty * 0.28 + dy);
+      c.lineTo(sx * 0.24 + tx * 0.76, y * 0.24 + ty * 0.76 + dy);
+      c.stroke();
+    }
+  }
+
+  /** 土路用双层笔触勾边，溪上只画平贴水面的木板，不增加可点击物。 */
+  private drawTrails(s: Scene) {
+    const c = this.ctx;
+    const { tw } = this.view;
+    const routes = trails(this.map, s.villages.map(v => v.slot));
+    const dirt = mix(GROUND.path, SNOW_SHADE, this.amb.cover * 0.68);
+    const road = new Path2D();
+    const spans: [Tile, Tile][] = [];
+    for (const route of routes) {
+      road.moveTo(...this.iso(route[0].i, route[0].j));
+      for (let k = 1; k < route.length; k++) {
+        const prev = route[k - 1];
+        const t = route[k];
+        const next = route[k + 1];
+        if (Math.abs(t.i - prev.i) + Math.abs(t.j - prev.j) === 2) spans.push([prev, t]);
+        const [x, y] = this.iso(t.i, t.j);
+        const bend = (t.v - 0.5) * tw * 0.29;
+        if (next) road.quadraticCurveTo(x + bend, y - bend * 0.5, ...this.iso((t.i + next.i) / 2, (t.j + next.j) / 2));
+        else road.lineTo(x, y);
+      }
+    }
+    c.save();
+    c.lineWidth = tw * 0.175;
+    c.strokeStyle = withAlpha(BOARD.wood, 0.42);
+    c.stroke(road);
+    c.lineWidth = tw * 0.145;
+    c.strokeStyle = dirt;
+    c.stroke(road);
+    c.setLineDash([tw * 0.025, tw * 0.26, tw * 0.014, tw * 0.08]);
+    c.lineWidth = tw * 0.024;
+    c.strokeStyle = withAlpha(BOARD.wood, 0.42);
+    c.stroke(road);
+    c.restore();
+    for (const [a, b] of spans) {
+      const di = (b.i - a.i) / 2;
+      const dj = (b.j - a.j) / 2;
+      const at = (u: number, w: number) => this.iso(a.i + di * u + dj * w, a.j + dj * u + di * w);
+      this.poly(BOARD.wood, ...at(0.35, -0.24), ...at(1.65, -0.24), ...at(1.65, 0.24), ...at(0.35, 0.24));
+      for (let n = 0; n < 9; n++) {
+        const u = 0.37 + n * 0.14;
+        this.poly(mix(BOARD.wood, dirt, 0.5 + (n % 3) * 0.1), ...at(u, -0.23), ...at(u + 0.12, -0.23), ...at(u + 0.12, 0.23), ...at(u, 0.23));
+      }
+    }
   }
 
   /**
@@ -337,6 +466,11 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
     const [s0x, s0y] = at(0, D * b0);
     const [s1x, s1y] = at(1, D * (b0 + (tileHash(t.i, t.j, 102 + side) - 0.5) * 0.12));
     this.poly(shade(rock, -0.1), s0x, s0y, s1x, s1y, s1x, s1y + D * (b1 - b0), s0x, s0y + D * (b1 - b0));
+    // 水蚀留下的切面，上缘受光，崖底湿润。
+    const split = 0.25 + 0.48 * t.v;
+    this.poly(shade(rock, -0.22), ...at(0, D), ...at(split, D * 0.35), ...at(split + 0.14, D));
+    this.poly(shade(rock, 0.13), ...at(0, D * 0.15), ...at(split, D * 0.35), ...at(0, D * 0.82));
+    this.poly(withAlpha(BOARD.seaDeep, 0.32), ...at(0, D * 0.76), ...at(1, D * 0.87), ...at(1, D), ...at(0, D));
     // 竖向裂缝：把崖壁分成不等宽的岩块
     c.strokeStyle = shade(rock, -0.24);
     c.lineWidth = Math.max(0.5, tw * 0.012);
@@ -466,33 +600,37 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
     };
     const snowy = a.cover > 0.5;
     if (kind === 'grass' || kind === 'forest') {
-      // 草丛：积雪厚的时候只在少数地方露出来
-      // 草丛成簇出现：低频噪声决定一片地的茂密程度，有的地块光秃，有的长一丛
-      const lush = smoothNoise(t.i, t.j, 3, 9) + (kind === 'forest' ? 0.25 : 0);
-      const n = Math.floor(lush * (a.season === 1 ? 4 : 3) + h(31) * 0.9 - 0.6);
-      if (n > 0 && (!snowy || h(30) > a.cover)) {
-        c.strokeStyle = shade(col, a.season === 1 ? -0.18 : -0.12);
-        c.lineWidth = lw;
+      // 草地的碎色随地势成片，短笔触沿等距面横向铺开。
+      const lush = smoothNoise(t.i, t.j, 2.6, 9) + (kind === 'forest' ? 0.25 : 0);
+      for (let k = 0; k < 7; k++) {
+        const [px, py] = pt(k);
+        const r = tw * (0.04 + 0.13 * h(20 + k));
+        c.fillStyle = withAlpha(k % 2 ? SNOW : snowy ? SNOW_SHADE : BOARD.summerGreen, snowy ? 0.23 : 0.095);
         c.beginPath();
+        c.ellipse(px, py, r, r * 0.27, (h(k) - 0.5) * 0.46, 0, Math.PI * 2);
+        c.fill();
+      }
+      const n = Math.floor(lush * 4 + h(31) - 0.5);
+      if (n > 0 && (!snowy || h(30) > a.cover)) {
+        const base = mix(col, BOARD.summerGreen, 0.6);
         for (let k = 0; k < n; k++) {
           const [px, py] = pt(k);
-          const ht = tw * (a.season === 1 ? 0.09 : 0.06) * (0.65 + h(32 + k) * 0.6);
-          for (const d of [-1, 0, 1]) {
-            c.moveTo(px, py);
-            c.lineTo(px + d * tw * 0.035, py - ht * (d ? 0.75 : 1));
-          }
+          const ht = tw * (0.035 + h(32 + k) * 0.08);
+          this.poly(base, px - ht, py - ht * 0.65, px - ht * 0.22, py - ht * 0.24,
+            px - ht * 0.3, py - ht * 1.2, px + ht * 0.18, py - ht * 0.3,
+            px + ht * 0.82, py - ht * 0.86, px + ht * 0.28, py, px - ht * 0.35, py);
+          this.poly(shade(col, 0.32), px, py, px + ht * 0.12, py - ht, px + ht * 0.3, py);
         }
-        c.stroke();
       }
-      if (a.season === 0 && h(40) < 0.32) {
-        const cols = MEADOW.spring;
-        for (let k = 0; k < 1 + Math.floor(h(41) * 3); k++) {
-          const [px, py] = pt(5 + k);
-          this.dot(px, py, tw * 0.022, cols[Math.floor(h(42 + k) * cols.length)]);
-        }
-      } else if (a.season === 1 && h(40) < 0.18) {
+      if (a.season < 2 && h(40) < (a.season === 0 ? 0.3 : 0.15)) {
+        const cols = a.season === 0 ? MEADOW.spring : MEADOW.summer;
         const [px, py] = pt(5);
-        this.dot(px, py, tw * 0.025, MEADOW.summer[h(43) < 0.5 ? 0 : 1]);
+        for (let k = 0; k < 3; k++) {
+          const dx = px + tw * (k - 1) * (0.04 + 0.055 * h(63 + k));
+          const dy = py - tw * h(42 + k) * 0.08;
+          this.dot(dx, dy + tw * 0.02, tw * 0.034, shade(col, -0.21));
+          this.dot(dx, dy, tw * (0.015 + 0.011 * h(71 + k)), cols[Math.floor(h(45 + k) * cols.length)]);
+        }
       } else if (a.season === 2 && (kind === 'forest' || h(40) < 0.4)) {
         const cols = MEADOW.fallen;
         const n = (kind === 'forest' ? 3 : 1) + Math.floor(a.progress * 3);
@@ -507,7 +645,7 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
         const [px, py] = pt(5);
         this.dot(px, py, tw * 0.02, MEADOW.snowDot);
       }
-    } else if (kind === 'field') {
+    } else if (kind === 'field' && !snowy) {
       // 田垄：春天是一行行小苗，夏天是长高的庄稼，秋天是金黄的穗子或收割后的茬，冬天被雪盖住
       const rows = 4;
       for (let k = 1; k < rows; k++) {
@@ -522,7 +660,7 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
         c.moveTo(x0, y0);
         c.lineTo(x1, y1);
         c.stroke();
-        if (snowy) continue;
+
         const crop = a.season === 0 ? CROP.spring : a.season === 1 ? CROP.summer : a.season === 2 && a.progress < 0.5 ? CROP.ripe : CROP.stubble;
         const tall = a.season === 1 ? 0.12 : a.season === 2 && a.progress < 0.5 ? 0.1 : 0.05;
         c.strokeStyle = crop;
@@ -543,7 +681,7 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
         this.poly(CROP.hay, px - tw * 0.07, py, px, py - tw * 0.13, px + tw * 0.07, py);
         this.poly(CROP.hayShade, px, py - tw * 0.13, px + tw * 0.07, py, px, py + tw * 0.015);
       }
-    } else if (kind === 'plaza') {
+    } else if (kind === 'plaza' && !snowy) {
       // 石板
       c.strokeStyle = shade(col, -0.1);
       c.lineWidth = Math.max(0.5, tw * 0.015);
@@ -575,56 +713,58 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
 
   /* ---------------- 海 ---------------- */
 
+  private ocean = new Ocean();
+
+  /** 浪线的切分只依赖海岸形状，逐帧只计算潮位。坐标以地块宽为单位。 */
+  private surfRings = -1;
+  private surf: number[][][] = [];
+
+  private prepareSurf() {
+    const m = this.map;
+    if (this.surfRings === m.rings) return;
+    this.surfRings = m.rings;
+    this.surf = [[], [], []];
+    for (const { i, j, edge } of m.all) {
+      if (!edge) continue;
+      const x = (i - j) / 2;
+      const y = (i + j) / 4;
+      const seg = (k: number, x0: number, y0: number, x1: number, y1: number, dx: number, dy: number) => {
+        if (tileHash(i, j, 158 + k) < 0.15) return;
+        const group = Math.floor(tileHash(i, j, 150 + k) * 3);
+        const len = 0.35 + tileHash(i, j, 154 + k) * 0.55;
+        const u = tileHash(i, j, 162 + k) * (1 - len);
+        const sx = x + x0 + (x1 - x0) * u;
+        const sy = y + y0 + (y1 - y0) * u;
+        this.surf[group].push([sx, sy, sx + (x1 - x0) * len, sy + (y1 - y0) * len, dx, dy]);
+      };
+      if (!m.at(i, j + 1)) seg(0, -0.5, 0.32, 0, 0.57, -0.55, 0.7);
+      if (!m.at(i + 1, j)) seg(1, 0, 0.57, 0.5, 0.32, 0.55, 0.7);
+      if (!m.at(i - 1, j)) seg(2, -0.5, 0, 0, -0.25, -0.6, -0.65);
+      if (!m.at(i, j - 1)) seg(3, 0, -0.25, 0.5, 0, 0.6, -0.65);
+    }
+  }
+
   protected drawSea() {
     const v = this.view;
     const c = this.ctx;
     const m = this.map;
     const { tw } = v;
-    const hw = tw / 2;
-    const hh = tw / 4;
-    const D = tw * 0.32;
+    this.prepareSurf();
     const a = this.amb;
-    const g = c.createLinearGradient(0, 0, 0, v.h);
-    g.addColorStop(0, shade(this.theme.seaDeep, 0.02));
-    g.addColorStop(0.5, this.theme.sea);
-    g.addColorStop(1, shade(this.theme.sea, 0.06));
-    c.fillStyle = g;
-    c.fillRect(0, 0, v.w, v.h);
+    const foam = 1 - 0.72 * this.day.night;
     // 远处的波纹
-    c.strokeStyle = withAlpha(WHITE, a.weather === 'rain' ? 0.22 : 0.35);
+    c.strokeStyle = withAlpha(WHITE, foam * (a.weather === 'rain' ? 0.19 : 0.3));
     c.lineWidth = 1;
     c.beginPath();
     for (let k = 0; k < 40; k++) {
-      const bx = hash('wx' + k) * v.w;
-      const by = hash('wy' + k) * v.h;
+      const bx = tileHash(k, 0, 31) * v.w;
+      const by = tileHash(k, 1, 31) * v.h;
       const len = 8 + hash('wl' + k) * 14;
       const off = Math.sin(this.t * 0.6 + k) * 6;
       c.moveTo(bx + off, by);
       c.quadraticCurveTo(bx + off + len / 2, by - 3, bx + off + len, by);
     }
     c.stroke();
-    // 岛周围的浅水：合成一个路径，避免半透明叠加出斑块
-    c.fillStyle = this.theme.seaDeep;
-    c.globalAlpha = 0.18;
-    c.beginPath();
-    for (const t of m.all) {
-      if (!t.edge) continue;
-      const [x, y] = this.iso(t.i, t.j);
-      c.moveTo(x + hw * 2.3, y + hh * 1.3);
-      c.ellipse(x, y + hh * 1.3, hw * 2.3, hh * 2.4, 0, 0, Math.PI * 2);
-    }
-    c.fill();
-    c.fillStyle = shade(this.theme.sea, 0.25);
-    c.globalAlpha = 0.45;
-    c.beginPath();
-    for (const t of m.all) {
-      if (!t.edge) continue;
-      const [x, y] = this.iso(t.i, t.j);
-      c.moveTo(x + hw * 1.4, y + hh * 1.2);
-      c.ellipse(x, y + hh * 1.2, hw * 1.4, hh * 1.5, 0, 0, Math.PI * 2);
-    }
-    c.fill();
-    c.globalAlpha = 1;
     // 拍岸的浪花：沿着露出的海岸线，一涨一落。每条边只取其中一段，分三组错开节奏，
     // 浪线断断续续，不再是一圈整齐的白边。
     c.lineCap = 'round';
@@ -633,24 +773,13 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
       for (const pass of [0, 1]) {
         const ph = this.t * 0.9 + pass * Math.PI + group * 2.1;
         const out = (0.5 + 0.5 * Math.sin(ph)) * tw * 0.09 + tw * 0.03;
-        c.strokeStyle = withAlpha(WHITE, 0.3 + 0.38 * (0.5 - 0.5 * Math.sin(ph)));
+        c.strokeStyle = withAlpha(WHITE, foam * (0.4 + 0.44 * (0.5 - 0.5 * Math.sin(ph))));
         c.beginPath();
-        for (const t of m.all) {
-          if (!t.edge) continue;
-          const [x, y] = this.iso(t.i, t.j);
-          const yb = y + D;
-          const seg = (k: number, x0: number, y0: number, x1: number, y1: number) => {
-            if (Math.floor(tileHash(t.i, t.j, 150 + k) * 3) !== group) return;
-            const len = 0.35 + tileHash(t.i, t.j, 154 + k) * 0.55;
-            if (tileHash(t.i, t.j, 158 + k) < 0.15) return;
-            const u0 = tileHash(t.i, t.j, 162 + k) * (1 - len);
-            c.moveTo(x0 + (x1 - x0) * u0, y0 + (y1 - y0) * u0);
-            c.lineTo(x0 + (x1 - x0) * (u0 + len), y0 + (y1 - y0) * (u0 + len));
-          };
-          if (!m.at(t.i, t.j + 1)) seg(0, x - hw - out * 0.9, yb + out * 0.4, x - out * 0.2, yb + hh + out);
-          if (!m.at(t.i + 1, t.j)) seg(1, x + out * 0.2, yb + hh + out, x + hw + out * 0.9, yb + out * 0.4);
-          if (!m.at(t.i - 1, t.j)) seg(2, x - hw - out, y - out * 0.4, x - out * 0.2, y - hh - out * 0.9);
-          if (!m.at(t.i, t.j - 1)) seg(3, x + out * 0.2, y - hh - out * 0.9, x + hw + out, y - out * 0.4);
+        for (const [x0, y0, x1, y1, dx, dy] of this.surf[group]) {
+          const ox = v.ox + out * dx;
+          const oy = v.oy + out * dy;
+          c.moveTo(ox + x0 * tw, oy + y0 * tw);
+          c.lineTo(ox + x1 * tw, oy + y1 * tw);
         }
         c.stroke();
       }
@@ -659,8 +788,8 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
     if (a.weather === 'clear' && this.day.night < 0.3) {
       c.fillStyle = WHITE;
       for (let k = 0; k < 34; k++) {
-        const x = hash('gx' + k) * v.w;
-        const y = hash('gy' + k) * v.h;
+        const x = tileHash(k, 0, 32) * v.w;
+        const y = tileHash(k, 1, 32) * v.h;
         const tw2 = Math.sin(this.t * (1.5 + hash('gs' + k) * 2) + k * 2.1);
         if (tw2 < 0.55 || !this.onSea(x, y)) continue;
         const r = (tw2 - 0.55) * 5 * (1 - this.day.night);
@@ -670,8 +799,7 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
       }
       c.globalAlpha = 1;
     }
-    // 端午：龙舟在岛背后的一段航程
-    if (a.fest.has('duanwu') && this.day.night < 0.6) this.drawDragonBoat(true);
+    this.ocean.draw(c, v, m, this.day.warm, this.day.night, luma(this.theme.label) < 150, a.weather !== 'clear');
   }
 
   /* ---------------- 物件 ---------------- */
@@ -724,14 +852,14 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
     c.fill();
     if (kind === 'pine') {
       // 三层松枝：左侧受光、右侧背光，冬天每层顶上压着雪
-      const col = TREE.pine[se];
+      const col = mix(TREE.pine[se], BOARD.springGrass, Math.floor(seed % 1 * 5) * 0.07);
       const tiers = pineTiers(seed);
       for (let k = 0; k < tiers.length; k++) {
         const [b, top, w] = tiers[k];
         const ox = sway * (0.5 + k * 0.4);
         const bx = x + ox * 0.6;
-        this.poly(col, x + ox, y - s * top, bx - s * w, y - s * b, bx, y - s * (b - 0.06));
-        this.poly(shade(col, -0.2), x + ox, y - s * top, bx + s * w, y - s * b, bx, y - s * (b - 0.06));
+        this.poly(shade(col, (k - 1) * 0.09), x + ox, y - s * top, bx - s * w, y - s * b, bx, y - s * (b - 0.06));
+        this.poly(shade(col, -0.29), x + ox, y - s * top, bx + s * w, y - s * b, bx, y - s * (b - 0.06));
         if (a.cover > 0.2) {
           const f = 0.45;
           this.poly(SNOW, x + ox, y - s * top, bx - s * w * f, y - s * (top - (top - b) * f), bx + s * w * f * 0.6, y - s * (top - (top - b) * f * 0.8));
@@ -798,11 +926,12 @@ export abstract class IslandTerrainPainter extends IslandPaintBase {
       col = mix(TREE.autumnBase, autumn[Math.floor((seed * 7.3) % 1 * autumn.length)], clamp(a.progress * 1.6, 0.25, 1));
     }
     // 三四团叶子叠出树冠：暗底、中间、受光的高光
+    if (!cherry && se !== 2) col = mix(col, BOARD.springGrass, Math.floor(seed % 1 * 5) * 0.09);
     const thin = se === 2 ? 1 - a.progress * 0.25 : 1;
     const lobes = roundLobes(seed);
-    for (const [dx, dy, r] of lobes) this.dot(tx + dx * s, ty + dy * s, r * s * thin, shade(col, -0.2));
+    for (const [dx, dy, r] of lobes) this.dot(tx + dx * s, ty + dy * s, r * s * thin, shade(col, -0.31));
     for (const [dx, dy, r] of lobes) this.dot(tx + dx * s - s * 0.03, ty + dy * s - s * 0.04, r * s * 0.82 * thin, col);
-    this.dot(tx - s * 0.1, ty - s * 0.16, s * 0.12 * thin, shade(col, 0.2));
+    this.dot(tx - s * 0.1, ty - s * 0.16, s * 0.12 * thin, shade(col, 0.31));
     if (cherry && a.progress < 0.55) {
       for (let k = 0; k < 5; k++) this.dot(tx + (((seed * 13 + k * 0.37) % 1) - 0.5) * s * 0.5, ty + (((seed * 29 + k * 0.53) % 1) - 0.5) * s * 0.4, s * 0.035, TREE.petal);
     } else if (se === 1 && (seed * 11) % 1 < 0.3) {

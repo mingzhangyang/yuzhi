@@ -111,7 +111,7 @@ export function moonPhase(at: Date): number {
 }
 
 export interface DayLight {
-  /** 叠加在画面上的环境光（multiply），白色表示不改变 */
+  /** 环境光参考色，陆地用红通道的衰减计算入夜后的冷色遮罩 */
   tint: [number, number, number];
   /** 0 白天 – 1 深夜 */
   night: number;

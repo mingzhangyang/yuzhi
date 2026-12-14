@@ -1,8 +1,8 @@
 /* 设计变量沿用禾境的写法：亮色为默认，暗色两种触发方式（跟随系统 / 手动） */
 :root {
-  --bg: #eceee2; --panel: #fafbf5; --ink: #263022; --muted: #6f7666; --faint: #9fa594; --line: #dfe2d2;
-  --accent: #4f7136; --accent-ink: #ffffff; --accent-soft: #e2ead3; --chip: #f0f2e8; --warn: #a8622a; --warn-soft: #f5e6d5;
-  --map: #e3e8d6; --label: #ffffff; --sea: #b4d8de; --sea-deep: #97c4cd; --dusk: #c8693a; --dusk-soft: #f7e3d4;
+  --bg: #efeee5; --panel: #fffdf6; --ink: #213d38; --muted: #596e66; --faint: #75857a; --line: #dcded1;
+  --accent: #286455; --accent-ink: #ffffff; --accent-soft: #dcebe0; --chip: #f2f1e7; --warn: #a8622a; --warn-soft: #f5e6d5;
+  --map: #e3e8d6; --label: #fff6e2; --sea: #61adba; --sea-deep: #427fa2; --dusk: #b8532f; --dusk-soft: #f7e3d4;
   --good: #4f8a3a; --shadow: 0 1px 2px rgba(50,60,30,.05), 0 8px 22px rgba(50,60,30,.05);
   /* 叙事色：落成 / 地标的金色、恢复与安静的小圆点、飞进村落的砖 */
   --gold: #e2ad2f; --gold-ink: #b07a1a; --recover: #6ea24f; --quiet: #b98b3c; --brick: #c0643d;
@@ -16,17 +16,17 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #151812; --panel: #1e221a; --ink: #e6e8dc; --muted: #a2a896; --faint: #767c6c; --line: #30362a;
-    --accent: #9dc173; --accent-ink: #15200c; --accent-soft: #29341f; --chip: #252a20; --warn: #e19c63; --warn-soft: #3a2b1d;
-    --map: #1a1f17; --label: #262b21; --sea: #1f3a42; --sea-deep: #284a53; --dusk: #e8925f; --dusk-soft: #3a261b;
+    --bg: #101e21; --panel: #192c2d; --ink: #f1ecdb; --muted: #acbfb6; --faint: #8ba29b; --line: #324847;
+    --accent: #9ed6b9; --accent-ink: #15200c; --accent-soft: #25453d; --chip: #21393a; --warn: #e19c63; --warn-soft: #3a2b1d;
+    --map: #1a1f17; --label: #203237; --sea: #1f3a42; --sea-deep: #284a53; --dusk: #e8925f; --dusk-soft: #3a261b;
     --good: #8fc46f; --shadow: 0 1px 2px rgba(0,0,0,.3); color-scheme: dark;
     --gold-ink: #e6b955; --recover: #86b866; --quiet: #c99a4a;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #151812; --panel: #1e221a; --ink: #e6e8dc; --muted: #a2a896; --faint: #767c6c; --line: #30362a;
-  --accent: #9dc173; --accent-ink: #15200c; --accent-soft: #29341f; --chip: #252a20; --warn: #e19c63; --warn-soft: #3a2b1d;
-  --map: #1a1f17; --label: #262b21; --sea: #1f3a42; --sea-deep: #284a53; --dusk: #e8925f; --dusk-soft: #3a261b;
+  --bg: #101e21; --panel: #192c2d; --ink: #f1ecdb; --muted: #acbfb6; --faint: #8ba29b; --line: #324847;
+  --accent: #9ed6b9; --accent-ink: #15200c; --accent-soft: #25453d; --chip: #21393a; --warn: #e19c63; --warn-soft: #3a2b1d;
+  --map: #1a1f17; --label: #203237; --sea: #1f3a42; --sea-deep: #284a53; --dusk: #e8925f; --dusk-soft: #3a261b;
   --good: #8fc46f; --shadow: 0 1px 2px rgba(0,0,0,.3); color-scheme: dark;
   --gold-ink: #e6b955; --recover: #86b866; --quiet: #c99a4a;
 }
@@ -87,7 +87,7 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(21px, 
 .stat .top span:first-child { flex: none; white-space: nowrap; }
 .stat .top span:last-child { min-width: 0; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat .mid { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin: 3px 0 2px; }
-.stat .val { font-size: 26px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat .val { color: var(--accent); font-size: 26px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stat .val small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 3px; }
 .stat svg { width: 72px; height: 26px; flex: none; color: var(--accent); overflow: visible; }
 .stat .foot { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -98,13 +98,14 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(21px, 
 .ptitle { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 650; font-size: 14.5px; }
 .ptitle small { font-weight: 500; font-size: var(--font-size-caption); color: var(--faint); }
 .pdesc { margin: 2px 0 12px; font-size: 12px; color: var(--muted); }
+.maphead .ptitle { font-family: var(--font-display); font-size: 17px; font-weight: 700; }
 .maphead { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .badge { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
 .badge.dusk { background: var(--dusk-soft); color: var(--dusk); }
 .mapwrap { position: relative; border-radius: 12px; background: var(--sea); overflow: hidden; aspect-ratio: 16 / 10.5; }
 #map { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: pointer; }
 .zoom { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 4px; }
-.zoom button { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; font-size: 15px; line-height: 1; padding: 0; display: grid; place-items: center; color: var(--ink); }
+.zoom button { box-shadow: 0 2px 5px rgba(18,53,62,.15); width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; font-size: 15px; line-height: 1; padding: 0; display: grid; place-items: center; color: var(--ink); }
 .icon { display: block; width: 16px; height: 16px; flex: none; }
 .mapinfo { position: absolute; z-index: 5; width: max-content; max-width: min(260px, calc(100% - 16px)); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px 9px; box-shadow: 0 6px 20px rgba(30,30,10,.16); font-size: 12.5px; line-height: 1.5; animation: mi-in .16s ease-out; }
 .mapinfo::after { content: ""; position: absolute; left: calc(var(--arrow, 50%) - 6px); bottom: -6px; width: 10px; height: 10px; background: var(--panel); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); transform: rotate(45deg); }
@@ -376,7 +377,7 @@ details.how p { margin: 8px 0 0; max-width: 76ch; }
   .btn.small { min-height: 36px; padding: 6px 12px; }
   .linkbtn, .backlink { padding: 8px 0; }
   .mapinfo .mi-x { padding: 6px 4px 6px 12px; }
-  .zoom button { width: 40px; height: 40px; }
+  .zoom button { box-shadow: 0 2px 5px rgba(18,53,62,.15); width: 40px; height: 40px; }
   .reasons button { min-height: 34px; padding: 5px 12px; }
   .daytabs button { min-height: 34px; padding: 5px 13px; }
 }

@@ -162,7 +162,7 @@ export abstract class IslandInteraction extends IslandViewport {
   }
 
   /** 标签的字体和胶囊尺寸；绘制和点击判定共用，点到的范围就是画出来的范围 */
-  protected labelBox(text: string, dot: boolean, compact: boolean): { font: string; bw: number; bh: number; pad: number } {
+  protected labelBox(text: string, dot: boolean, compact: boolean, level?: number): { font: string; bw: number; bh: number; pad: number } {
     const tw = this.view.tw;
     const size = compact ? 9.5 : tw < 30 ? 10.5 : 12;
     const font = this.font(600, size);
@@ -170,7 +170,8 @@ export abstract class IslandInteraction extends IslandViewport {
     // pad：文字左边距（带圆点时让出圆点的位置）；右边距另算
     const pad = compact ? (dot ? 12.5 : 5) : dot ? 16 : 7;
     const right = compact ? 5 : dot ? 6 : 7;
-    return { font, bw: w + pad + right, bh: compact ? 15 : tw < 30 ? 18 : 21, pad };
+    const meter = level === undefined ? 0 : compact ? 21 : 26;
+    return { font, bw: w + pad + right + meter, bh: compact ? 15 : tw < 30 ? 18 : 21, pad };
   }
 
   /** 这座村子的日程没有告示牌也没有条幅，村名标签就是看日程说明的入口 */

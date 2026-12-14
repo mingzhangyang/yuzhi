@@ -1,9 +1,9 @@
 import type { AgendaView, Scene, VillageView } from '../model';
 import type { Tile } from '../../map';
 import { PROP_LAMPS, propBox, type PlacedProp } from '../props-layout';
-import { AGENDA, BOAT, BOTTLE, CHORES_YARD, CLOCK, decayFlag, FESTIVE, GLASS, GLOW, GRANARY, HOUSE, LAMP, LANDMARK, LIBRARY, LIGHTHOUSE, PLASTER, SNOW, SNOW_SHADE, STONE, WALL, WEEDS, WELL, WHITE, WINDMILL, withAlpha, WOOD } from '../palette';
-import type { HouseVariant } from '../style';
-import { clamp, hash, shade } from '../utils';
+import { BOARD, AGENDA, BOAT, BOTTLE, CHORES_YARD, CLOCK, decayFlag, FESTIVE, GLASS, GLOW, GRANARY, HOUSE, LAMP, LANDMARK, LIBRARY, LIGHTHOUSE, PLASTER, SNOW, SNOW_SHADE, STONE, WALL, WEEDS, WELL, WHITE, WINDMILL, withAlpha, WOOD } from '../palette';
+import { HOUSE_SCALE, type HouseVariant } from '../style';
+import { clamp, hash, mix, shade } from '../utils';
 import { granaryEmpty, granarySacks, type WallMaterial } from '../visual-state';
 import { IslandTerrainPainter } from './terrain';
 
@@ -128,19 +128,95 @@ export function granaryOcclusionOutlines(x: number, y: number, tw: number, ratio
 }
 
 
+interface HouseAnchors {
+  chimneyX: number;
+  chimneyY: number;
+  windowX: number;
+  windowY: number;
+  upperX: number;
+  upperY: number;
+  height: number;
+  doorX: number;
+  doorY: number;
+  doorWidth: number;
+  doorHeight: number;
+}
+
 /** Buildings and tangible island props. */
 export abstract class IslandStructurePainter extends IslandTerrainPainter {
   protected facePoly(fill: string, x0: number, y0: number, w: number, h: number, slope: number) {
     this.poly(fill, x0, y0, x0 + w, y0 + w * slope, x0 + w, y0 + w * slope - h, x0, y0 - h);
   }
 
-  /**
-   * 小房子：石基、两面墙、带框的窗、门、四坡屋顶（有瓦线和屋脊），
-   * 冬天屋顶积雪，冷天和傍晚烟囱冒烟，节日挂灯笼贴对联。返回窗户位置，供夜里点灯。
-   */
-  protected drawHouse(x: number, y: number, s: number, roof: string, look: HouseLook = {}): [number, number] {
+  // 只缓存屋身，每户仍在原来的深度入队。炊烟、灯笼、窗灯和阴影逐帧绘制。
+  private houses = new Map<string, { canvas: HTMLCanvasElement; anchors: HouseAnchors }>();
+  private houseScale = '';
+
+  protected drawHouse(x: number, y: number, s: number, roof: string, look: HouseLook = {}) {
     const { wall = PLASTER.wall, material = 'plaster', boarded = false, deco = true, lamp = true, smoke = deco, variant = 0, collapsed = false } = look;
-    if (collapsed) return this.drawCollapsedHouse(x, y, s, roof, wall, material);
+    if (collapsed) {
+      this.drawCollapsedHouse(x, y, s, roof, wall, material);
+      return;
+    }
+    const c = this.ctx;
+    const a = this.amb;
+    const dpr = this.view.dpr;
+    const lit = this.lit && !boarded && lamp;
+    this.shadow(x + s * 0.12, y + s * 0.1125, s * 0.66, s * 0.27);
+    const scale = [this.view.tw, dpr, a.cover, this.day.warm].join('|');
+    if (this.houseScale !== scale) {
+      this.houses.clear();
+      this.houseScale = scale;
+    }
+    // 生长动画和超大近景直接画，避免不断分配大画布。
+    const cacheable = s === this.view.tw * HOUSE_SCALE && s * dpr <= 100;
+    const key = [roof, wall, material, variant, boarded, lit].join('|');
+    let sprite = cacheable ? this.houses.get(key) : undefined;
+    if (!sprite && cacheable) {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(2 * s * dpr) + 4;
+      canvas.height = Math.ceil(2.1 * s * dpr) + 4;
+      this.ctx = canvas.getContext('2d')!;
+      try {
+        this.ctx.setTransform(dpr, 0, 0, dpr, s * dpr + 2, 1.6 * s * dpr + 2);
+        const anchors = this.houseBody(0, 0, s, roof, wall, material, boarded, lit, variant);
+        sprite = { canvas, anchors };
+        if (this.houses.size >= 80) this.houses.delete(this.houses.keys().next().value!);
+        this.houses.set(key, sprite);
+      } finally {
+        this.ctx = c;
+      }
+    }
+    if (sprite) {
+      const img = sprite.canvas;
+      c.drawImage(img, x - s - 2 / dpr, y - 1.6 * s - 2 / dpr, img.width / dpr, img.height / dpr);
+    }
+    const anchor = sprite?.anchors ?? this.houseBody(x, y, s, roof, wall, material, boarded, lit, variant);
+    const cx = x + anchor.chimneyX;
+    const cy = y + anchor.chimneyY;
+    const cw = s * 0.07;
+    // 炊烟：冷天、阴雨天和傍晚
+    if (!boarded && smoke && (a.season === 3 || a.weather !== 'clear' || this.day.warm > 0.4 || this.lit)) {
+      for (let k = 0; k < 3; k++) {
+        const ph = (this.t * 0.35 + k / 3 + (x * 0.013) % 1) % 1;
+        const r = s * (0.05 + ph * 0.1);
+        c.fillStyle = withAlpha(HOUSE.smoke, 0.55 * (1 - ph));
+        c.beginPath();
+        c.arc(cx + cw * 0.3 + Math.sin(ph * 5 + k) * s * 0.06 + ph * s * 0.12, cy - s * 0.24 - ph * s * 0.6, r, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+    if (deco && !boarded && a.fest.size) {
+      this.houseFestival(x, y, s, s / 4, anchor.height, x + anchor.doorX, y + anchor.doorY, anchor.doorWidth, anchor.doorHeight);
+    }
+    if (lit) {
+      this.lights.push([x + anchor.windowX, y + anchor.windowY, s * 0.55, GLOW.warm]);
+      if (variant === 2) this.lights.push([x + anchor.upperX, y + anchor.upperY, s * 0.45, GLOW.warm]);
+    }
+  }
+
+  private houseBody(x: number, y: number, s: number, roof: string, wall: string, material: WallMaterial,
+    boarded: boolean, lit: boolean, variant: HouseVariant): HouseAnchors {
     const c = this.ctx;
     const a = this.amb;
     const hw = s / 2;
@@ -151,11 +227,14 @@ export abstract class IslandStructurePainter extends IslandTerrainPainter {
     const H = variant === 2 ? s * 0.8 : H0;
     // 房子局部的等距坐标：pi、pj ∈ [-0.5, 0.5] 是主屋的地面，z 向上
     const P = (pi: number, pj: number, z: number): [number, number] => [x + ((pi - pj) * s) / 2, y + ((pi + pj) * s) / 4 - z];
-    this.shadow(x + s * 0.12, y + hh * 0.45, s * 0.66, s * 0.27);
     if (variant === 3) this.drawLeanTo(P, s, H0, roof, wall);
     // 墙
-    this.poly(wall, x - hw, y, x, y + hh, x, y + hh - H, x - hw, y - H);
-    this.poly(shade(wall, -0.14), x, y + hh, x + hw, y, x + hw, y - H, x, y + hh - H);
+    const sun = mix(wall, BOARD.lamp, 0.09 + 0.36 * this.day.warm);
+    this.poly(sun, x - hw, y, x, y + hh, x, y + hh - H, x - hw, y - H);
+    this.poly(mix(wall, BOARD.seaDeep, 0.27), x, y + hh, x + hw, y, x + hw, y - H, x, y + hh - H);
+    // 檐下投影与屋角反光都在原墙面轮廓内。
+    this.poly(withAlpha(WOOD.frame, 0.32), ...P(-0.5, 0.5, H), ...P(0.5, 0.5, H), ...P(0.5, 0.5, H - s * 0.13), ...P(-0.5, 0.5, H - s * 0.09));
+    this.poly(withAlpha(BOARD.seaDeep, 0.35), ...P(0.5, 0.5, H), ...P(0.5, -0.5, H), ...P(0.5, -0.5, H - s * 0.1), ...P(0.5, 0.5, H - s * 0.13));
     // 石基
     const fb = H * 0.14;
     if (fine) this.wallTexture(x, y, s, fb, H, material);
@@ -173,7 +252,6 @@ export abstract class IslandStructurePainter extends IslandTerrainPainter {
     const wh = H0 * 0.32;
     const wx = x - hw * 0.7;
     const wy = y + hh * 0.3 - H0 * 0.36;
-    const lit = this.lit && !boarded && lamp;
     this.facePoly(WOOD.frame, wx - s * 0.02, wy + s * 0.02, ww + s * 0.04, wh + s * 0.04, 0.5);
     this.facePoly(boarded ? GLASS.boarded : lit ? GLASS.lit : GLASS.day, wx, wy, ww, wh, 0.5);
     if (!boarded) {
@@ -203,12 +281,11 @@ export abstract class IslandStructurePainter extends IslandTerrainPainter {
     this.facePoly(HOUSE.doorFrame, dx0, dy0, dw, dh, -0.5);
     this.facePoly(HOUSE.doorPanel, dx0 + dw * 0.12, dy0 - dw * 0.06, dw * 0.76, dh * 0.9, -0.5);
     this.dot(dx0 + dw * 0.7, dy0 - dw * 0.35 - dh * 0.45, Math.max(0.5, s * 0.018), HOUSE.knob);
-    const upLit = variant === 2 && this.lit && !boarded && lamp;
     if (variant === 2) {
       // 楼上：左墙一扇窗、右墙一扇小窗，中间一道腰檐
       const uy = wy - H0 * 0.52;
       this.facePoly(WOOD.frame, wx + ww * 0.8 - s * 0.02, uy + ww * 0.4 + s * 0.02, ww + s * 0.04, wh + s * 0.04, 0.5);
-      this.facePoly(boarded ? GLASS.boarded : upLit ? GLASS.lit : GLASS.day, wx + ww * 0.8, uy + ww * 0.4, ww, wh, 0.5);
+      this.facePoly(boarded ? GLASS.boarded : lit ? GLASS.lit : GLASS.day, wx + ww * 0.8, uy + ww * 0.4, ww, wh, 0.5);
       this.facePoly(shade(wall, -0.3), x + hw * 0.4, y + hh * 0.6 - H0 * 1.0, ww * 0.8, wh * 0.9, -0.5);
       const [b0x, b0y] = P(-0.5, 0.5, H0 * 1.02);
       const [b1x, b1y] = P(0.5, 0.5, H0 * 1.02);
@@ -234,7 +311,7 @@ export abstract class IslandStructurePainter extends IslandTerrainPainter {
     const R: [number, number] = [x + hw * 1.14, y - H + hh * 0.04];
     const dark = shade(roof, -0.22);
     this.poly(shade(roof, -0.35), L[0], L[1], F[0], F[1] + s * 0.035, R[0], R[1], F[0], F[1]);
-    this.poly(roof, L[0], L[1], F[0], F[1], x, ay);
+    this.poly(mix(roof, BOARD.lamp, 0.1 + 0.24 * this.day.warm), L[0], L[1], F[0], F[1], x, ay);
     this.poly(dark, F[0], F[1], R[0], R[1], x, ay);
     c.lineWidth = Math.max(0.5, s * 0.02);
     c.strokeStyle = shade(roof, -0.12);
@@ -275,22 +352,12 @@ export abstract class IslandStructurePainter extends IslandTerrainPainter {
       this.poly(SNOW, cx - cw, cy - s * 0.2, cx, cy + cw * 0.5 - s * 0.2, cx + cw, cy - s * 0.2, cx, cy - cw * 0.5 - s * 0.2);
     }
     }
-    // 炊烟：冷天、阴雨天和傍晚
-    if (!boarded && smoke && (a.season === 3 || a.weather !== 'clear' || this.day.warm > 0.4 || this.lit)) {
-      for (let k = 0; k < 3; k++) {
-        const ph = (this.t * 0.35 + k / 3 + (x * 0.013) % 1) % 1;
-        const r = s * (0.05 + ph * 0.1);
-        c.fillStyle = withAlpha(HOUSE.smoke, 0.55 * (1 - ph));
-        c.beginPath();
-        c.arc(cx + cw * 0.3 + Math.sin(ph * 5 + k) * s * 0.06 + ph * s * 0.12, cy - s * 0.24 - ph * s * 0.6, r, 0, Math.PI * 2);
-        c.fill();
-      }
-    }
-    // 节日装饰
-    if (deco && !boarded) this.houseFestival(x, y, s, hh, H, dx0, dy0, dw, dh);
-    if (lit) this.lights.push([wx + ww / 2, wy + ww * 0.25 - wh / 2, s * 0.55, GLOW.warm]);
-    if (upLit) this.lights.push([wx + ww * 1.3, wy - H0 * 0.52 + ww * 0.65 - wh / 2, s * 0.45, GLOW.warm]);
-    return [wx + ww / 2, wy + ww * 0.25 - wh / 2];
+    return {
+      chimneyX: cx - x, chimneyY: cy - y,
+      windowX: wx + ww / 2 - x, windowY: wy + ww * 0.25 - wh / 2 - y,
+      upperX: wx + ww * 1.3 - x, upperY: wy - H0 * 0.52 + ww * 0.65 - wh / 2 - y,
+      height: H, doorX: dx0 - x, doorY: dy0 - y, doorWidth: dw, doorHeight: dh,
+    };
   }
 
   /** 双坡顶：屋脊平行于左墙，右墙上露出三角形的山墙。返回烟囱落点。 */
@@ -316,7 +383,7 @@ export abstract class IslandStructurePainter extends IslandTerrainPainter {
     // 山墙上一个小圆窗
     const [gx, gy] = P(0.5, 0, H + rh * 0.38);
     this.dot(gx, gy, s * 0.045, shade(wall, -0.45));
-    this.poly(roof, ...pts(e1, e2, k2, k1));
+    this.poly(mix(roof, BOARD.lamp, 0.08 + 0.22 * this.day.warm), ...pts(e1, e2, k2, k1));
     // 檐口的厚度与山墙边的封檐板
     this.poly(shade(roof, -0.35), ...pts(e1, e2, [e2[0], e2[1] + s * 0.035], [e1[0], e1[1] + s * 0.035]));
     c.strokeStyle = shade(roof, -0.3);
